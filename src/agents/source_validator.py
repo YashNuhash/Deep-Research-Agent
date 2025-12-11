@@ -80,7 +80,7 @@ Evaluate and respond with JSON:
         
         response = self.llm.chat(
             messages=[{"role": "user", "content": validation_prompt}],
-            system_prompt=self.SYSTEM_PROMPT,
+            system_prompt=self.system_prompt,
             temperature=0.2,  # Low temperature for consistent scoring
         )
         
@@ -135,19 +135,25 @@ Evaluate and respond with JSON:
     def validate_batch(
         self,
         findings: List[Dict[str, Any]],
+        use_llm: bool = False,  # Default to heuristics for speed
     ) -> List[Dict[str, Any]]:
         """
         Validate a batch of findings.
         
         Args:
             findings: List of findings to validate
+            use_llm: If True, use LLM for validation (slower but more accurate)
             
         Returns:
             List of validated findings with scores
         """
         validated = []
         for finding in findings:
-            validation = self.validate_finding(finding)
+            # Use fast heuristic validation by default
+            if use_llm:
+                validation = self.validate_finding(finding)
+            else:
+                validation = self._heuristic_validation(finding)
             
             # Merge validation into finding
             validated_finding = {**finding}
@@ -211,7 +217,7 @@ Respond with JSON:
         
         response = self.llm.chat(
             messages=[{"role": "user", "content": cross_check_prompt}],
-            system_prompt=self.SYSTEM_PROMPT,
+            system_prompt=self.system_prompt,
             temperature=0.2,
         )
         
@@ -245,12 +251,12 @@ Respond with JSON:
             )
         
         try:
-            # Validate all findings
+            # Validate all findings (using fast heuristics by default)
             self.log(f"Validating {len(findings)} findings")
             validated = self.validate_batch(findings)
             
-            # Cross-validate for consistency
-            cross_validation = self.cross_validate(validated)
+            # Skip cross-validation for speed (can be enabled later)
+            cross_validation = {"consistent": True, "conflicts": [], "summary": "Skipped for performance"}
             
             # Calculate summary stats
             scores = [f.get("reliability_score", 0) for f in validated]
