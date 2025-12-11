@@ -16,10 +16,12 @@ try:
 except ImportError:
     Together = None
 
+
+
 try:
-    import google.generativeai as genai
+    from openai import OpenAI
 except ImportError:
-    genai = None
+    OpenAI = None
 
 load_dotenv()
 
@@ -30,12 +32,12 @@ class LLMResponse:
     content: str
     model: str
     usage: Dict[str, int]
-    finish_reason: str
+    finish_reason: str = "stop"
 
 
 class LLMClient:
     """
-    Unified LLM Client (Gemini & Together AI)
+    Unified LLM Client (OpenRouter, Gemini, Together)
     
     Handles all LLM inference for the Deep Research Agent system.
     Supports streaming, token tracking, and model selection.
@@ -43,43 +45,64 @@ class LLMClient:
     
     # Available models
     MODELS = {
-        "default": "gemini-flash-latest",
-        "fast": "gemini-flash-latest", 
-        "reasoning": "gemini-pro-latest", 
-        "sota": "gemini-pro-latest",
+        "default": "mistralai/devstral-2512:free",  # Free OpenRouter model
+        "fast": "mistralai/devstral-2512:free",
+        "reasoning": "mistralai/devstral-2512:free",
+        "gemini-flash": "gemini-flash-latest",
+        "gemini-pro": "gemini-pro-latest",
     }
     
-    def __init__(self, api_key: Optional[str] = None):
-        """
-        Initialize the LLM client.
+    
+    def __init__(self):
+        """Initialize LLM client with auto-discovery of keys."""
         
-        Args:
-            api_key: API key. If not provided, reads from environment variables.
-        """
-        self.provider = "gemini"  # Defaulting to Gemini as requested
-        self.client = None
         self.total_tokens_used = 0
         self.total_cost = 0.0
+        self.provider = None
+        self.client = None
+        
+        # Checking for model overrides from env vars (e.g., from Modal secrets)
+        default_model = os.getenv("DEFAULT_MODEL", "mistralai/devstral-2512:free")
+        fast_model = os.getenv("FAST_MODEL", "mistralai/devstral-2512:free") # Use fast model if available or fallback
+        
+        self.MODELS["default"] = default_model
+        self.MODELS["fast"] = fast_model
+        self.MODELS["reasoning"] = default_model  # Default to reasoning with the strong model
 
-        # Try initializing Gemini
-        self.api_key = api_key or os.getenv("GEMINI_API_KEY")
-        if self.api_key and genai:
-            genai.configure(api_key=self.api_key)
-            self.provider = "gemini"
-        elif Together and os.getenv("TOGETHER_API_KEY"):
-             # Fallback to Together if configured and Gemini is missing
-             self.api_key = os.getenv("TOGETHER_API_KEY")
-             self.client = Together(api_key=self.api_key)
-             self.provider = "together"
-             self.MODELS = {
-                "default": "meta-llama/Llama-3.1-70B-Instruct-Turbo",
-                "fast": "meta-llama/Llama-3.1-8B-Instruct-Turbo",
-                "reasoning": "meta-llama/Llama-3.1-70B-Instruct-Turbo",
-             }
-        else:
-             raise ValueError(
-                "No valid LLM configuration found. Set GEMINI_API_KEY or TOGETHER_API_KEY."
+        # 1. Try OpenRouter (Preferred)
+        self.openrouter_key = os.getenv("OPENROUTER_API_KEY")
+        if self.openrouter_key:
+            if OpenAI is None:
+                raise ImportError("openai package required for OpenRouter. pip install openai")
+            
+            self.client = OpenAI(
+                base_url="https://openrouter.ai/api/v1",
+                api_key=self.openrouter_key,
+                default_headers={
+                    "HTTP-Referer": "https://github.com/YashNuhash/Deep-Research-Agent",
+                    "X-Title": "Deep Research Agent"
+                }
             )
+            self.provider = "openrouter"
+            print(f"Using OpenRouter provider with default model: {default_model}")
+            return
+            
+        # 2. Try Together
+        self.together_key = os.getenv("TOGETHER_API_KEY")
+        if self.together_key and Together:
+            self.client = Together(api_key=self.together_key)
+            self.provider = "together"
+            # Update models for Together if not overridden by env vars with specific OpenRouter names
+            if not os.getenv("DEFAULT_MODEL"):
+                self.MODELS = {
+                    "default": "meta-llama/Llama-3.1-70B-Instruct-Turbo",
+                    "fast": "meta-llama/Llama-3.1-8B-Instruct-Turbo",
+                    "reasoning": "meta-llama/Llama-3.1-70B-Instruct-Turbo",
+                }
+            print("Using Together provider")
+            return
+            
+        raise ValueError("No valid API key found. Set OPENROUTER_API_KEY or TOGETHER_API_KEY.")
             
     def chat(
         self,
@@ -94,84 +117,41 @@ class LLMClient:
         """
         model_name = self.MODELS.get(model, model)
         
-        if self.provider == "gemini":
-            return self._chat_gemini(messages, model_name, temperature, max_tokens, system_prompt)
-        else:
+        if self.provider == "openrouter":
+            return self._chat_openrouter(messages, model_name, temperature, max_tokens, system_prompt)
+        elif self.provider == "together":
             return self._chat_together(messages, model_name, temperature, max_tokens, system_prompt)
 
-    def _chat_gemini(
-        self,
-        messages: List[Dict[str, str]],
-        model_name: str,
-        temperature: float,
-        max_tokens: int,
-        system_prompt: Optional[str] = None,
-    ) -> LLMResponse:
+    def _chat_openrouter(self, messages, model_name, temperature, max_tokens, system_prompt) -> LLMResponse:
+        # Prepend system prompt if provided
+        if system_prompt:
+             if messages[0]['role'] != 'system':
+                messages = [{"role": "system", "content": system_prompt}] + messages
         
-        # Configure model
-        generation_config = genai.types.GenerationConfig(
-            temperature=temperature,
-            max_output_tokens=max_tokens,
-        )
-        
-        # Extract system prompt if not provided specifically but exists in messages
-        if not system_prompt and messages[0]['role'] == 'system':
-            system_prompt = messages.pop(0)['content']
-
-        model = genai.GenerativeModel(model_name, system_instruction=system_prompt)
-        
-        # user messages conversion
-        chat_history = []
-        last_user_message = ""
-        
-        for msg in messages:
-            role = "user" if msg["role"] in ["user", "system"] else "model"
-            content = msg["content"]
-            if role == "user":
-                last_user_message = content
-            else:
-                chat_history.append({"role": role, "parts": [content]})
-        
-        # Use simple generation for single turn or chat for history
         try:
-            if not chat_history:
-                 response = model.generate_content(
-                    last_user_message, 
-                    generation_config=generation_config
-                )
-            else:
-                chat = model.start_chat(history=chat_history)
-                response = chat.send_message(
-                    last_user_message,
-                    generation_config=generation_config
-                )
-                
-            content = response.text
+            response = self.client.chat.completions.create(
+                model=model_name,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
             
-            # Estimate tokens (Gemini doesn't always return usage in the simplified object)
-            # using char count / 4 as rough heuristic if not available
-            input_tokens = len(last_user_message) // 4
-            output_tokens = len(content) // 4
-            total_tokens = input_tokens + output_tokens
-            
-            if hasattr(response, 'usage_metadata'):
-                total_tokens = response.usage_metadata.total_token_count
-
-            self.total_tokens_used += total_tokens
+            content = response.choices[0].message.content
+            usage = {
+                "prompt_tokens": response.usage.prompt_tokens,
+                "completion_tokens": response.usage.completion_tokens,
+                "total_tokens": response.usage.total_tokens,
+            }
+            self.total_tokens_used += usage["total_tokens"]
             
             return LLMResponse(
                 content=content,
                 model=model_name,
-                usage={"total_tokens": total_tokens},
-                finish_reason="stop"
+                usage=usage,
+                finish_reason=response.choices[0].finish_reason
             )
-            
         except Exception as e:
-            # Simple retry logic for rate limits
-             if "429" in str(e):
-                 time.sleep(2)
-                 return self._chat_gemini(messages, model_name, temperature, max_tokens, system_prompt)
-             raise e
+            raise Exception(f"OpenRouter API Error: {str(e)}")
 
     def _chat_together(self, messages, model_name, temperature, max_tokens, system_prompt) -> LLMResponse:
         # Prepend system prompt if provided
@@ -212,19 +192,8 @@ class LLMClient:
         """Stream a chat completion response."""
         model_name = self.MODELS.get(model, model)
         
-        if self.provider == "gemini":
-             # Extract system prompt
-            if not system_prompt and messages[0]['role'] == 'system':
-                system_prompt = messages.pop(0)['content']
-
-            model = genai.GenerativeModel(model_name, system_instruction=system_prompt)
-            last_message = messages[-1]['content']
-            
-            response = model.generate_content(last_message, stream=True)
-            for chunk in response:
-                if chunk.text:
-                    yield chunk.text
-        else:
+        # Common OpenAI/OpenRouter/Together streaming logic
+        if self.provider in ["openrouter", "together"]:
              if system_prompt:
                  messages = [{"role": "system", "content": system_prompt}] + messages
 
