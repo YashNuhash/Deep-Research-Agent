@@ -1,17 +1,19 @@
 <div align="center">
 
-# 🔬 Deep Research Agent
+# Deep Research Agent
 
 ### Multi-Agent System for Autonomous, Verifiable Knowledge Synthesis
 
-[![Kestra](https://img.shields.io/badge/Orchestration-Kestra-6366f1?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48Y2lyY2xlIGN4PSIxMiIgY3k9IjEyIiByPSIxMCIgZmlsbD0id2hpdGUiLz48L3N2Zz4=)](https://kestra.io)
-[![Together AI](https://img.shields.io/badge/LLM-Together%20AI-10b981?style=for-the-badge)](https://together.ai)
-[![Vercel](https://img.shields.io/badge/Deploy-Vercel-000000?style=for-the-badge&logo=vercel)](https://vercel.com)
-[![Python](https://img.shields.io/badge/Python-3.11+-3776ab?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
+[![Kestra](https://img.shields.io/badge/Orchestration-Kestra-6366f1?style=flat-square&logo=data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48Y2lyY2xlIGN4PSIxMiIgY3k9IjEyIiByPSIxMCIgZmlsbD0id2hpdGUiLz48L3N2Zz4=)](https://kestra.io)
+[![Together AI](https://img.shields.io/badge/LLM-Together%20AI-1581BF?style=flat-square)](https://together.ai)
+[![Vercel](https://img.shields.io/badge/Deploy-Vercel-000000?style=flat-square&logo=vercel)](https://vercel.com)
+[![Cline](https://img.shields.io/badge/Deployment-Cline-525DDC?style=flat-square&logo=probot)](https://cline.bot)
+[![CodeRabbit](https://img.shields.io/badge/Code_Review-CodeRabbit-FF570A?style=flat-square&logo=coderabbit)](https://cline.bot)
+[![Python](https://img.shields.io/badge/Python-3.11+-3776ab?style=flat-square&logo=python&logoColor=white)](https://python.org)
 
-[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Hackathon](https://img.shields.io/badge/Built%20for-Hackathon-ff6b6b?style=flat-square)](https://hackathon.dev)
-[![Stars](https://img.shields.io/github/stars/yourusername/Deep-Research-Agent?style=flat-square)](https://github.com/yourusername/Deep-Research-Agent)
+[![License](https://img.shields.io/badge/License-Apache_2.0-D22128?style=flat-square&logo=apache)](LICENSE)
+[![Hackathon](https://img.shields.io/badge/Built%20for-Hackathon-D22128?style=flat-square)](https://hackathon.dev)
+[![Stars](https://img.shields.io/github/stars/YashNuhash/Deep-Research-Agent?style=flat-square)](https://github.com/YashNuhash/Deep-Research-Agent)
 
 [📖 Documentation](#-quick-start) · [🎯 Features](#-features) · [🏗️ Architecture](#%EF%B8%8F-architecture) · [🚀 Deploy](#-quick-start)
 
@@ -30,22 +32,6 @@
 
 ---
 
-## 🎯 Sponsor Technologies
-
-<table>
-<tr>
-<td align="center" width="150"><img src="https://img.shields.io/badge/-Kestra-6366f1?style=for-the-badge" /><br/><b>Kestra</b><br/>Agentic OS</td>
-<td align="center" width="150"><img src="https://img.shields.io/badge/-Together%20AI-10b981?style=for-the-badge" /><br/><b>Together AI</b><br/>LLM Inference</td>
-<td align="center" width="150"><img src="https://img.shields.io/badge/-Oumi-f59e0b?style=for-the-badge" /><br/><b>Oumi</b><br/>Model Tuning</td>
-</tr>
-<tr>
-<td align="center" width="150"><img src="https://img.shields.io/badge/-Vercel-000000?style=for-the-badge" /><br/><b>Vercel</b><br/>Frontend</td>
-<td align="center" width="150"><img src="https://img.shields.io/badge/-CodeRabbit-8b5cf6?style=for-the-badge" /><br/><b>CodeRabbit</b><br/>Code Review</td>
-<td align="center" width="150"><img src="https://img.shields.io/badge/-Cline-ec4899?style=for-the-badge" /><br/><b>Cline</b><br/>Development</td>
-</tr>
-</table>
-
----
 
 ## 🏗️ Architecture
 
@@ -211,21 +197,3 @@ docker compose up -d
 
 ---
 
-## 📄 License
-
-MIT License - Built for Hackathon Demo
-
----
-
-<div align="center">
-
-**Built with ❤️ using the 6 Sponsor Technologies**
-
-[![Kestra](https://img.shields.io/badge/Kestra-6366f1?style=flat-square)](https://kestra.io)
-[![Together AI](https://img.shields.io/badge/Together%20AI-10b981?style=flat-square)](https://together.ai)
-[![Oumi](https://img.shields.io/badge/Oumi-f59e0b?style=flat-square)](https://oumi.ai)
-[![Vercel](https://img.shields.io/badge/Vercel-000000?style=flat-square)](https://vercel.com)
-[![CodeRabbit](https://img.shields.io/badge/CodeRabbit-8b5cf6?style=flat-square)](https://coderabbit.ai)
-[![Cline](https://img.shields.io/badge/Cline-ec4899?style=flat-square)](https://cline.dev)
-
-</div>

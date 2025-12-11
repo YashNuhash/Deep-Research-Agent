@@ -178,7 +178,7 @@ class DeepResearchOrchestrator:
         # Get validated findings only
         validated_findings = [
             f for f in all_findings
-            if f.get("reliability_score", 0) >= 0.5
+            if (f.get("reliability_score") or 0) >= 0.5
         ]
         
         synthesis_result = self.master_planner.execute({

@@ -86,7 +86,7 @@ Generate 3-5 sub-queries that together comprehensively answer the main query.
         
         response = self.llm.chat(
             messages=[{"role": "user", "content": decomposition_prompt}],
-            system_prompt=self.SYSTEM_PROMPT,
+            system_prompt=self.system_prompt,
             temperature=0.3,  # Lower temperature for structured output
         )
         
@@ -169,7 +169,7 @@ Format the output as clean {format_type}.
         
         response = self.llm.chat(
             messages=[{"role": "user", "content": synthesis_prompt}],
-            system_prompt=self.SYSTEM_PROMPT,
+            system_prompt=self.system_prompt,
             temperature=0.5,
         )
         
@@ -210,7 +210,7 @@ Only include actual gaps. If the research is comprehensive, respond with an empt
         
         response = self.llm.chat(
             messages=[{"role": "user", "content": gap_prompt}],
-            system_prompt=self.SYSTEM_PROMPT,
+            system_prompt=self.system_prompt,
             temperature=0.3,
         )
         
