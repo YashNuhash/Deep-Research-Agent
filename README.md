@@ -16,7 +16,11 @@
 
 ---
 
-![HomePage](image.png)
+## Demo Video: 
+
+Click the image above to watch the demo video
+
+[![Deep Research Agent](https://img.youtube.com/vi/ABoEuW0wUTQ/maxresdefault.jpg)](https://youtu.be/ABoEuW0wUTQ)
 
 ---
 
