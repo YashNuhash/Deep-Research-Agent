@@ -1,49 +1,68 @@
 """
-Deep Research Agent - Main Orchestrator
+Deep Research Agent V2 - Main Orchestrator
 
-Orchestrates the multi-agent research workflow:
-1. Query decomposition via Master Planning Agent
-2. Parallel search via Specialized Search Agents
-3. Validation via Source Validation Agent
-4. Self-correction via Reflexion loop
-5. Report synthesis
+The V2 orchestrator integrates:
+- Hierarchical planning with task graphs
+- Memory persistence via Supabase + Mem0
+- Evidence graph for claim traceability
+- Parallel task execution
+
+This replaces the original DeepResearchOrchestrator with enhanced capabilities.
 """
 
-import os
+import asyncio
 import json
-from typing import Dict, Any, List, Optional
-from dataclasses import dataclass
 from datetime import datetime
-
+from dataclasses import dataclass, field
+from typing import Dict, Any, List, Optional
 from dotenv import load_dotenv
 
+# Core imports
 from src.core.llm_client import LLMClient
 from src.core.context_manager import ContextManager
+
+# Agent imports
 from src.agents.master_planner import MasterPlannerAgent
 from src.agents.web_search import WebSearchAgent
 from src.agents.source_validator import SourceValidatorAgent
 from src.agents.reflexion import ReflexionAgent
 
+# V2 imports
+from src.agents.hierarchical_planner import HierarchicalPlannerAgent
+from src.agents.claim_extractor import ClaimExtractorAgent
+from src.planning.task_graph import TaskGraph, TaskType, TaskStatus
+from src.planning.executor import TaskExecutor
+from src.memory.models import Claim, Source, Session, EvidenceRelation
+from src.memory.memory_api import MemoryAPI
+from src.evidence.graph import EvidenceGraph
+
 load_dotenv()
 
 
 @dataclass
-class ResearchResult:
-    """Final research result"""
+class ResearchResultV2:
+    """Enhanced research result with claim provenance."""
     query: str
     report: str
     sources: List[Dict[str, Any]]
+    claims: List[Dict[str, Any]]
+    evidence_graph: Dict[str, Any]
     metadata: Dict[str, Any]
     iterations: int
-    created_at: str
+    task_graph: Dict[str, Any]
+    execution_stats: Dict[str, Any]
+    created_at: str = field(default_factory=lambda: datetime.now().isoformat())
 
 
-class DeepResearchOrchestrator:
+class DeepResearchOrchestratorV2:
     """
-    Main orchestrator for the Deep Research Agent system.
+    V2 Orchestrator for the Deep Research Agent.
     
-    Coordinates all agents through the research workflow:
-    Query → Decompose → Search (parallel) → Validate → Reflect → Synthesize
+    Key improvements over V1:
+    - Hierarchical task planning with dynamic replanning
+    - Memory persistence via Supabase + Mem0  
+    - Evidence graph for claim-source relationships
+    - Parallel task execution with budget management
     """
     
     def __init__(
@@ -51,236 +70,413 @@ class DeepResearchOrchestrator:
         search_provider: str = "exa",
         max_iterations: int = 3,
         verbose: bool = True,
+        use_memory: bool = True,
     ):
         """
-        Initialize the orchestrator.
+        Initialize the V2 orchestrator.
         
         Args:
             search_provider: Search API to use (exa, tavily)
             max_iterations: Maximum reflexion iterations
             verbose: Enable verbose logging
+            use_memory: Enable memory persistence
         """
-        self.verbose = verbose
+        self.search_provider = search_provider
         self.max_iterations = max_iterations
+        self.verbose = verbose
         
-        # Initialize core components
-        self.llm = LLMClient()
-        self.context = ContextManager()
+        # Initialize LLM client
+        self.llm_client = LLMClient()
+        
+        # Initialize context manager
+        self.context_manager = ContextManager()
+        
+        # Initialize memory API if enabled
+        self.memory_api = None
+        if use_memory:
+            try:
+                self.memory_api = MemoryAPI()
+                self.log("Memory API initialized")
+            except Exception as e:
+                self.log(f"Memory API not available: {e}")
+        
+        # Initialize evidence graph
+        self.evidence_graph = EvidenceGraph()
         
         # Initialize agents
-        self.master_planner = MasterPlannerAgent(self.llm, self.context)
-        self.web_search = WebSearchAgent(self.llm, self.context, search_provider)
-        self.validator = SourceValidatorAgent(self.llm, self.context)
-        self.reflexion = ReflexionAgent(self.llm, self.context)
+        self._init_agents()
+        
+        # Initialize task executor
+        self.executor = TaskExecutor(
+            agents=self.agents,
+            memory_api=self.memory_api,
+            max_workers=5,
+        )
     
-    def log(self, message: str) -> None:
+    def _init_agents(self):
+        """Initialize all agents."""
+        # V1 agents (still used)
+        self.master_planner = MasterPlannerAgent(
+            self.llm_client, 
+            context_manager=self.context_manager
+        )
+        self.web_search = WebSearchAgent(
+            self.llm_client,
+            context_manager=self.context_manager,
+            search_provider=self.search_provider,
+        )
+        self.source_validator = SourceValidatorAgent(
+            self.llm_client,
+            context_manager=self.context_manager,
+            evidence_graph=self.evidence_graph,  # V2: Pass evidence graph
+            memory_api=self.memory_api,
+        )
+        
+        # V2 agents
+        self.hierarchical_planner = HierarchicalPlannerAgent(
+            self.llm_client,
+            context_manager=self.context_manager,
+            memory_api=self.memory_api,
+        )
+        
+        self.reflexion = ReflexionAgent(
+            self.llm_client,
+            context_manager=self.context_manager,
+            planner=self.hierarchical_planner,  # V2: Pass planner for replanning
+        )
+        self.claim_extractor = ClaimExtractorAgent(
+            self.llm_client,
+            context_manager=self.context_manager,
+            memory_api=self.memory_api,
+        )
+        
+        # Agent registry for executor
+        self.agents = {
+            "MasterPlannerAgent": self.master_planner,
+            "WebSearchAgent": self.web_search,
+            "AcademicSearchAgent": self.web_search,  # Fallback to web search
+            "TechnicalSearchAgent": self.web_search,  # Fallback to web search
+            "SourceValidatorAgent": self.source_validator,
+            "ReflexionAgent": self.reflexion,
+            "HierarchicalPlannerAgent": self.hierarchical_planner,
+            "ClaimExtractorAgent": self.claim_extractor,
+        }
+    
+    def log(self, message: str):
         """Log message if verbose mode is enabled."""
         if self.verbose:
-            print(f"[Orchestrator] {message}")
+            print(f"[V2 Orchestrator] {message}")
     
-    def research(self, query: str) -> ResearchResult:
+    async def research_async(
+        self, 
+        query: str, 
+        preferences: Optional[Dict[str, Any]] = None,
+        session_id: Optional[str] = None
+    ) -> ResearchResultV2:
         """
-        Execute a full research workflow.
+        Execute a full V2 research workflow asynchronously.
         
         Args:
-            query: The research query to investigate
+            query: Research query
+            preferences: Optional preferences (depth, time_budget, etc.)
+            session_id: Optional session ID to allow external management
             
         Returns:
-            ResearchResult with final report and metadata
+            ResearchResultV2 with complete results
         """
-        self.log(f"Starting research: {query}")
-        start_time = datetime.now()
+        prefs = preferences or {}
+        self.log(f"Starting V2 research: {query}")
         
-        # Create research session
-        session_id = self.context.create_session(query)
-        self.log(f"Session created: {session_id}")
-        
-        # Phase 1: Query Decomposition
-        self.log("Phase 1: Decomposing query...")
-        decomposition_result = self.master_planner.execute({
-            "query": query,
-            "action": "decompose",
-        })
-        
-        if not decomposition_result.success:
-            return self._error_result(query, f"Decomposition failed: {decomposition_result.error}")
-        
-        decomposition = decomposition_result.content
-        sub_queries = [sq["query"] for sq in decomposition.get("sub_queries", [])]
-        self.log(f"Generated {len(sub_queries)} sub-queries")
-        
-        # Initialize findings collection
-        all_findings = []
-        executed_queries = [query] + sub_queries
-        iteration = 0
-        
-        # Main research loop with reflexion
-        while iteration < self.max_iterations:
-            self.log(f"\n--- Iteration {iteration + 1} ---")
+        try:
+            # Create session
+            session = None
+            if self.memory_api:
+                session = await self.memory_api.create_session(
+                    query=query,
+                    user_id=prefs.get("user_id"),
+                    session_id=session_id
+                )
+                self.log(f"Created session: {session.id}")
             
-            # Phase 2: Parallel Search
-            self.log("Phase 2: Executing searches...")
-            queries_to_search = sub_queries if iteration == 0 else executed_queries[-3:]
+            # Generate task graph using hierarchical planner
+            self.log("Generating task graph...")
+            task_graph = self.hierarchical_planner.hierarchical_plan(
+                query=query,
+                preferences=prefs,
+                session_id=session.id if session else None,
+            )
+            self.log(f"Task graph created with {len(task_graph.nodes)} nodes")
             
-            for sq in queries_to_search:
-                self.log(f"  Searching: {sq[:50]}...")
-                search_result = self.web_search.execute({
-                    "query": sq,
-                    "num_results": 3,
-                })
+            # Execute task graph
+            self.log("Executing task graph...")
+            context = await self.executor.execute_graph(
+                task_graph=task_graph,
+                initial_context={
+                    "query": query,
+                    "session_id": session.id if session else None,
+                },
+            )
+            self.log(f"Execution complete: {context.get('execution_stats', {})}")
+            
+            # Check if replanning is needed
+            reflexion_result = context.get("reflexion_result")
+            # reflexion_result is an AgentResult object, so we access its content
+            if reflexion_result and reflexion_result.content and reflexion_result.content.get("replan_required", False):
+                self.log("Replanning based on reflexion feedback...")
+                task_graph = self.hierarchical_planner.replan(
+                    task_graph=task_graph,
+                    reflexion_feedback=reflexion_result.content,
+                )
                 
-                if search_result.success:
-                    all_findings.extend(search_result.content)
+                # Re-execute with updated graph
+                context = await self.executor.execute_graph(
+                    task_graph=task_graph,
+                    initial_context=context,
+                )
             
-            self.log(f"Total findings: {len(all_findings)}")
+            # Build evidence graph from findings
+            self.log("Building evidence graph...")
+            await self._build_evidence_graph(context)
             
-            # Phase 3: Validation
-            self.log("Phase 3: Validating sources...")
-            validation_result = self.validator.execute({
-                "findings": all_findings,
-            })
+            # Extract claims
+            self.log("Extracting claims...")
+            claims = context.get("claims", [])
+            sources = context.get("validated_findings", [])
+            if not sources:
+                self.log("No validated findings found, falling back to raw findings")
+                sources = context.get("findings", [])
             
-            if validation_result.success:
-                all_findings = validation_result.content
-                self.log(f"Validation complete. Avg reliability: {validation_result.metadata.get('avg_reliability')}")
+            # Generate final report
+            self.log("Synthesizing report...")
+            report = await self._synthesize_report(query, claims, sources)
             
-            # Phase 4: Reflexion
-            self.log("Phase 4: Reflexion critique...")
-            reflexion_result = self.reflexion.execute({
-                "query": query,
-                "findings": all_findings,
-                "iteration": iteration,
-                "previous_queries": executed_queries,
-            })
+            # Store memories if enabled
+            if self.memory_api and session:
+                self.log("Storing memories...")
+                self.memory_api.store_research_findings(
+                    session_id=session.id,
+                    query=query,
+                    findings=sources,
+                    user_id=prefs.get("user_id"),
+                )
             
-            if reflexion_result.success:
-                critique = reflexion_result.content
-                should_continue = reflexion_result.metadata.get("continue_research", False)
-                quality = reflexion_result.metadata.get("quality_score", 0)
-                
-                self.log(f"Quality: {quality}, Continue: {should_continue}")
-                
-                if not should_continue:
-                    self.log("Reflexion indicates research complete")
-                    break
-                
-                # Get refined queries for next iteration
-                refined = critique.get("refined_queries", [])
-                if refined:
-                    executed_queries.extend(refined)
-                    sub_queries = refined
+            # Build result
+            result = ResearchResultV2(
+                query=query,
+                report=report,
+                sources=[self._format_source(s) for s in sources],
+                claims=claims,
+                evidence_graph=self.evidence_graph.to_dict(),
+                metadata={
+                    "search_provider": self.search_provider,
+                    "session_id": session.id if session else None,
+                },
+                iterations=task_graph.current_iteration,
+                task_graph=task_graph.to_dict(),
+                execution_stats=context.get("execution_stats", {}),
+            )
             
-            iteration += 1
+            self.log("Research complete!")
+            return result
+            
+        except Exception as e:
+            self.log(f"Research failed: {e}")
+            return self._error_result(query, str(e))
+    
+    def research(self, query: str, preferences: Optional[Dict[str, Any]] = None) -> ResearchResultV2:
+        """
+        Execute research synchronously (wrapper for async).
         
-        # Phase 5: Final Synthesis
-        self.log("\nPhase 5: Synthesizing final report...")
+        Args:
+            query: Research query
+            preferences: Optional preferences
+            
+        Returns:
+            ResearchResultV2
+        """
+        return asyncio.run(self.research_async(query, preferences))
+    
+    async def _build_evidence_graph(self, context: Dict[str, Any]) -> None:
+        """Build evidence graph from context."""
+        sources = context.get("validated_findings", [])
+        claims = context.get("claims", [])
         
-        # Get validated findings only
-        validated_findings = [
-            f for f in all_findings
-            if (f.get("reliability_score") or 0) >= 0.5
-        ]
+        # Add sources to graph
+        for source_data in sources:
+            source = Source(
+                url=source_data.get("url", source_data.get("source", "")),
+                title=source_data.get("title", ""),
+                text_excerpt=source_data.get("content", source_data.get("text", ""))[:2000],
+                reliability_score=source_data.get("reliability_score", 0.5),
+            )
+            self.evidence_graph.add_source(source)
+            source_data["id"] = source.id
         
-        synthesis_result = self.master_planner.execute({
-            "query": query,
-            "action": "synthesize",
-            "findings": validated_findings,
-        })
+        # Add claims and edges
+        for claim_data in claims:
+            claim = Claim(
+                text=claim_data.get("claim", claim_data.get("text", "")),
+                normalized_text=claim_data.get("normalized_text", ""),
+                confidence=claim_data.get("confidence", 0.5),
+                supporting_text=claim_data.get("supporting_text", ""),
+            )
+            self.evidence_graph.add_claim(claim)
+            
+            # Create edge to source
+            source_id = claim_data.get("source_id")
+            if source_id:
+                relation = (
+                    EvidenceRelation.SUPPORTS
+                    if claim_data.get("confidence", 0.5) > 0.6
+                    else EvidenceRelation.MENTIONS
+                )
+                self.evidence_graph.add_evidence(
+                    claim_id=claim.id,
+                    source_id=source_id,
+                    relation=relation,
+                    strength=claim_data.get("confidence", 0.5),
+                )
+    
+    async def _synthesize_report(
+        self,
+        query: str,
+        claims: List[Dict[str, Any]],
+        sources: List[Dict[str, Any]],
+    ) -> str:
+        """Generate the final research report."""
+        # Get claim provenance from evidence graph
+        claims_with_evidence = []
+        for claim_data in claims:
+            evidence = self.evidence_graph.get_claim_provenance(claim_data.get("id", ""))
+            if evidence:
+                claims_with_evidence.append(evidence)
+            else:
+                claims_with_evidence.append(claim_data)
         
-        if not synthesis_result.success:
-            report = "Unable to synthesize findings."
-        else:
-            report = synthesis_result.content
-        
-        # Compile final result
-        duration = (datetime.now() - start_time).total_seconds()
-        
-        result = ResearchResult(
+        # Use master planner for synthesis
+        result = self.master_planner.synthesize_findings(
             query=query,
-            report=report,
-            sources=[
-                {
-                    "url": f.get("source"),
-                    "reliability": f.get("reliability_score"),
-                    "agent": f.get("agent"),
-                }
-                for f in validated_findings[:20]
-            ],
-            metadata={
-                "session_id": session_id,
-                "duration_seconds": round(duration, 2),
-                "total_findings": len(all_findings),
-                "validated_findings": len(validated_findings),
-                "total_queries": len(executed_queries),
-                "tokens_used": self.llm.get_usage_stats()["total_tokens"],
-            },
-            iterations=iteration + 1,
-            created_at=datetime.now().isoformat(),
+            findings=sources,
+            format_type="markdown",
         )
         
-        self.log(f"\nResearch complete in {duration:.1f}s")
-        return result
+        # Add evidence section
+        evidence_section = self._format_evidence_section(claims_with_evidence)
+        
+        if isinstance(result, str):
+            return result + "\n\n" + evidence_section
+        return result.get("report", str(result)) + "\n\n" + evidence_section
     
-    def _error_result(self, query: str, error: str) -> ResearchResult:
+    def _format_evidence_section(self, claims: List[Dict[str, Any]]) -> str:
+        """Format the evidence trail section."""
+        if not claims:
+            return ""
+        
+        lines = ["\n## Evidence Trail\n"]
+        lines.append("The following claims are supported by the evidence graph:\n")
+        
+        for i, claim in enumerate(claims[:10], 1):  # Limit to 10
+            claim_text = claim.get("claim_text", claim.get("claim", ""))
+            confidence = claim.get("confidence", claim.get("aggregated_confidence", 0))
+            
+            lines.append(f"\n### Claim {i}")
+            lines.append(f"> {claim_text}")
+            lines.append(f"\n**Confidence:** {confidence:.2f}")
+            
+            supporting = claim.get("supporting_sources", [])
+            if supporting:
+                lines.append("\n**Supporting Sources:**")
+                for source in supporting[:3]:
+                    if isinstance(source, dict):
+                        lines.append(f"- [{source.get('title', 'Source')}]({source.get('url', '')})")
+        
+        return "\n".join(lines)
+    
+    def _format_source(self, source: Dict[str, Any]) -> Dict[str, Any]:
+        """Format source for output."""
+        return {
+            "url": source.get("url", source.get("source", "")),
+            "title": source.get("title", ""),
+            "content": source.get("content", source.get("text", ""))[:500],
+            "reliability_score": source.get("reliability_score", 0.5),
+            "id": source.get("id", ""),
+        }
+    
+    def _error_result(self, query: str, error: str) -> ResearchResultV2:
         """Generate an error result."""
-        return ResearchResult(
+        return ResearchResultV2(
             query=query,
-            report=f"Research failed: {error}",
+            report=f"# Research Failed\n\nError: {error}",
             sources=[],
+            claims=[],
+            evidence_graph={},
             metadata={"error": error},
             iterations=0,
-            created_at=datetime.now().isoformat(),
+            task_graph={},
+            execution_stats={},
         )
     
-    def save_result(self, result: ResearchResult, filepath: str) -> None:
-        """Save research result to a file."""
-        data = {
-            "query": result.query,
-            "report": result.report,
-            "sources": result.sources,
-            "metadata": result.metadata,
-            "iterations": result.iterations,
-            "created_at": result.created_at,
-        }
-        
+    def save_result(self, result: ResearchResultV2, filepath: str) -> None:
+        """Save research result to file."""
         with open(filepath, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+            json.dump({
+                "query": result.query,
+                "report": result.report,
+                "sources": result.sources,
+                "claims": result.claims,
+                "evidence_graph": result.evidence_graph,
+                "metadata": result.metadata,
+                "iterations": result.iterations,
+                "task_graph": result.task_graph,
+                "execution_stats": result.execution_stats,
+                "created_at": result.created_at,
+            }, f, indent=2, default=str)
+        self.log(f"Result saved to {filepath}")
+    
+    def shutdown(self):
+        """Shutdown the orchestrator."""
+        self.executor.shutdown()
 
 
 def main():
-    """Run a sample research query."""
-    import sys
-    
-    query = " ".join(sys.argv[1:]) if len(sys.argv) > 1 else \
-        "What are the latest advancements in AI agent architectures in 2024?"
-    
+    """Run a sample V2 research query."""
     print("=" * 60)
-    print("Deep Research Agent")
+    print("Deep Research Agent V2")
     print("=" * 60)
-    print(f"\nQuery: {query}\n")
     
-    try:
-        orchestrator = DeepResearchOrchestrator(
-            search_provider="exa",
-            max_iterations=3,
-            verbose=True,
-        )
-        
-        result = orchestrator.research(query)
-        
-        print("\n" + "=" * 60)
-        print("RESEARCH REPORT")
-        print("=" * 60)
-        print(result.report)
-        print("\n" + "-" * 60)
-        print(f"Sources: {len(result.sources)}")
-        print(f"Iterations: {result.iterations}")
-        print(f"Duration: {result.metadata.get('duration_seconds', 0)}s")
-        print(f"Tokens: {result.metadata.get('tokens_used', 0)}")
-        
-    except Exception as e:
-        print(f"\nError: {e}")
-        raise
+    orchestrator = DeepResearchOrchestratorV2(
+        search_provider="exa",
+        max_iterations=3,
+        verbose=True,
+        use_memory=False,  # Set to True when Mem0/Supabase configured
+    )
+    
+    query = "What are the latest advancements in AI agent architectures in 2024?"
+    
+    print(f"\nResearch Query: {query}\n")
+    print("-" * 60)
+    
+    result = orchestrator.research(query)
+    
+    print("\n" + "=" * 60)
+    print("RESEARCH REPORT")
+    print("=" * 60)
+    print(result.report)
+    
+    print("\n" + "-" * 60)
+    print("EXECUTION STATS")
+    print("-" * 60)
+    print(json.dumps(result.execution_stats, indent=2))
+    
+    print("\n" + "-" * 60)
+    print(f"Claims extracted: {len(result.claims)}")
+    print(f"Sources used: {len(result.sources)}")
+    print(f"Iterations: {result.iterations}")
+    
+    # Save result
+    orchestrator.save_result(result, "research_result_v2.json")
+    
+    orchestrator.shutdown()
 
 
 if __name__ == "__main__":

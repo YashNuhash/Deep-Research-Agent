@@ -10,6 +10,16 @@ import json
 from typing import Dict, Any, List, Optional
 from .base import BaseAgent, AgentResult
 
+# V2 imports for evidence graph integration
+try:
+    from ..memory.models import EvidenceRelation
+    from ..evidence.graph import EvidenceGraph
+    HAS_V2 = True
+except ImportError:
+    HAS_V2 = False
+    EvidenceGraph = None
+    EvidenceRelation = None
+
 
 def load_prompt(prompt_name: str) -> str:
     """Load a system prompt from the prompts directory."""
@@ -31,11 +41,30 @@ class SourceValidatorAgent(BaseAgent):
     2. Content veracity (claim accuracy, citation support)
     3. Recency and relevance
     4. Cross-source consistency
+    
+    V2 Enhancement: Integrates with evidence graph for claim-source linking.
     """
     
-    def __init__(self, llm_client, context_manager=None):
+    def __init__(
+        self,
+        llm_client,
+        context_manager=None,
+        evidence_graph: Optional["EvidenceGraph"] = None,
+        memory_api=None,
+    ):
+        """
+        Initialize the Source Validator Agent.
+        
+        Args:
+            llm_client: LLM client for validation
+            context_manager: Optional context manager
+            evidence_graph: V2 evidence graph for claim-source linking
+            memory_api: V2 memory API for claim storage
+        """
         super().__init__(llm_client, context_manager)
         self._system_prompt = None
+        self.evidence_graph = evidence_graph
+        self.memory_api = memory_api
     
     @property
     def system_prompt(self) -> str:
@@ -92,11 +121,69 @@ Evaluate and respond with JSON:
                 content = content.split("```")[1].split("```")[0]
             
             result = json.loads(content.strip())
+            
+            # V2: Add evidence edges to graph if available
+            if self.evidence_graph and HAS_V2:
+                self._add_evidence_edges(finding, result)
+            
             return result
             
         except json.JSONDecodeError:
             # Fallback scoring based on source heuristics
             return self._heuristic_validation(finding)
+    
+    def _add_evidence_edges(
+        self,
+        finding: Dict[str, Any],
+        validation: Dict[str, Any],
+    ) -> None:
+        """
+        V2: Add evidence edges to the evidence graph.
+        
+        Links validated claims to their source with appropriate relations.
+        
+        Args:
+            finding: The validated finding
+            validation: Validation result with claims
+        """
+        if not self.evidence_graph or not HAS_V2:
+            return
+        
+        source_id = finding.get("source_id", finding.get("id", ""))
+        reliability = validation.get("reliability_score", 0.5)
+        
+        # Process key claims - they get supporting edges
+        for claim_text in validation.get("key_claims", []):
+            # Add as supporting evidence based on reliability
+            relation = (
+                EvidenceRelation.SUPPORTS
+                if reliability > 0.6
+                else EvidenceRelation.MENTIONS
+            )
+            
+            # Find or create claim in graph
+            # For now, we use the claim text as a pseudo-ID
+            claim_id = claim_text[:100].replace(" ", "_").lower()
+            
+            self.evidence_graph.add_evidence(
+                claim_id=claim_id,
+                source_id=source_id,
+                relation=relation,
+                strength=reliability,
+                validation_notes=validation.get("validation_notes", ""),
+            )
+        
+        # Process unsupported claims - they get mentions relation
+        for claim_text in validation.get("unsupported_claims", []):
+            claim_id = claim_text[:100].replace(" ", "_").lower()
+            
+            self.evidence_graph.add_evidence(
+                claim_id=claim_id,
+                source_id=source_id,
+                relation=EvidenceRelation.MENTIONS,
+                strength=0.3,  # Low strength for unsupported
+                validation_notes="Unsupported claim",
+            )
     
     def _heuristic_validation(self, finding: Dict[str, Any]) -> Dict[str, Any]:
         """Fallback heuristic-based validation when LLM parsing fails."""

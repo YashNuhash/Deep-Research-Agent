@@ -34,3 +34,11 @@ uvicorn>=0.23.0
 pydantic>=2.0.0
 python-multipart>=0.0.6
 openai>=1.0.0
+
+# V2 Storage & Memory
+supabase>=2.0.0
+mem0ai>=0.1.0
+
+# V2 Async Support
+aiohttp>=3.9.0
+
