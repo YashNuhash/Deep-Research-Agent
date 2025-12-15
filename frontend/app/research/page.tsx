@@ -72,6 +72,9 @@ function ResearchPageContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
 
+  // Check for API URL from environment
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
   // Load history on mount
   useEffect(() => {
     fetchHistory();
@@ -79,7 +82,7 @@ function ResearchPageContent() {
 
   const fetchHistory = async () => {
     try {
-      const res = await fetch("http://localhost:8000/api/history");
+      const res = await fetch(`${API_URL}/api/history`);
       if (res.ok) {
         const data = await res.json();
         setHistory(data);
@@ -103,7 +106,7 @@ function ResearchPageContent() {
 
     const fetchSession = async () => {
       try {
-        const res = await fetch(`http://localhost:8000/api/research/${sessionId}`);
+        const res = await fetch(`${API_URL}/api/research/${sessionId}`);
         if (res.ok) {
           const data = await res.json();
           setLogs(data.logs || []);
@@ -143,7 +146,7 @@ function ResearchPageContent() {
     if (sessionId && isProcessing) {
       interval = setInterval(async () => {
         try {
-          const res = await fetch(`http://localhost:8000/api/research/${sessionId}`);
+          const res = await fetch(`${API_URL}/api/research/${sessionId}`);
           if (res.ok) {
             const data = await res.json();
             setLogs(data.logs || []);
@@ -176,7 +179,7 @@ function ResearchPageContent() {
     setLogs([]);
     setResult(null);
 
-    const res = await fetch("http://localhost:8000/api/research", {
+    const res = await fetch(`${API_URL}/api/research`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ query }),
