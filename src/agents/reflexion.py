@@ -10,6 +10,14 @@ import json
 from typing import Dict, Any, List, Optional
 from .base import BaseAgent, AgentResult
 
+# V2 imports for planner integration
+try:
+    from ..planning.task_graph import TaskGraph
+    HAS_V2 = True
+except ImportError:
+    HAS_V2 = False
+    TaskGraph = None
+
 
 def load_prompt(prompt_name: str) -> str:
     """Load a system prompt from the prompts directory."""
@@ -31,13 +39,33 @@ class ReflexionAgent(BaseAgent):
     2. Identify knowledge gaps and quality issues
     3. Generate refined queries for follow-up research
     4. Determine when research is complete
+    
+    V2 Enhancement: Triggers replanning in hierarchical planner when significant gaps detected.
     """
     
     MAX_ITERATIONS = 5  # Maximum reflexion loops to prevent infinite loops
     
-    def __init__(self, llm_client, context_manager=None):
+    # Thresholds for replanning decision
+    REPLAN_GAP_THRESHOLD = 2      # Number of gaps that trigger replan
+    REPLAN_QUALITY_THRESHOLD = 0.5  # Quality below this triggers replan
+    
+    def __init__(
+        self,
+        llm_client,
+        context_manager=None,
+        planner=None,
+    ):
+        """
+        Initialize the Reflexion Agent.
+        
+        Args:
+            llm_client: LLM client for critique
+            context_manager: Optional context manager
+            planner: V2 HierarchicalPlannerAgent for dynamic replanning
+        """
         super().__init__(llm_client, context_manager)
         self._system_prompt = None
+        self.planner = planner
     
     @property
     def system_prompt(self) -> str:
@@ -124,6 +152,9 @@ Be practical: if we're at iteration {current_iteration}, consider whether additi
                 result["continue_research"] = False
                 result["stop_reason"] = "Maximum iterations reached"
             
+            # V2: Check if replanning is needed
+            result["replan_required"] = self._should_replan(result, current_iteration)
+            
             return result
             
         except json.JSONDecodeError:
@@ -133,9 +164,53 @@ Be practical: if we're at iteration {current_iteration}, consider whether additi
                 "overall_quality": 0.6 if validated_count > 2 else 0.3,
                 "query_coverage": "partial",
                 "continue_research": validated_count < 3 and current_iteration < self.MAX_ITERATIONS,
+                "replan_required": validated_count < 2,  # V2: Replan if very few validated
                 "knowledge_gaps": ["Unable to parse critique"],
                 "refined_queries": [query],  # Retry original
             }
+    
+    def _should_replan(
+        self,
+        critique: Dict[str, Any],
+        current_iteration: int,
+    ) -> bool:
+        """
+        V2: Determine if the task graph needs restructuring.
+        
+        Triggers replanning when:
+        - Multiple significant knowledge gaps exist
+        - Quality is below threshold
+        - Both gaps AND quality issues present
+        
+        Args:
+            critique: The critique result
+            current_iteration: Current iteration number
+            
+        Returns:
+            True if replanning is recommended
+        """
+        # Don't replan on final iteration
+        if current_iteration >= self.MAX_ITERATIONS - 1:
+            return False
+        
+        knowledge_gaps = critique.get("knowledge_gaps", [])
+        quality_issues = critique.get("quality_issues", [])
+        overall_quality = critique.get("overall_quality", 0.5)
+        query_coverage = critique.get("query_coverage", "partial")
+        
+        # Significant gaps present
+        has_significant_gaps = len(knowledge_gaps) >= self.REPLAN_GAP_THRESHOLD
+        
+        # Quality is below threshold
+        low_quality = overall_quality < self.REPLAN_QUALITY_THRESHOLD
+        
+        # Coverage is minimal or none
+        poor_coverage = query_coverage in ["minimal", "none"]
+        
+        # Has both gaps and quality issues
+        has_multiple_issues = len(knowledge_gaps) > 0 and len(quality_issues) > 0
+        
+        return has_significant_gaps or low_quality or poor_coverage or has_multiple_issues
     
     def generate_refined_queries(
         self,

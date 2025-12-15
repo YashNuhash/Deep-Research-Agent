@@ -1,6 +1,8 @@
 "use client";
+// Force revalidation
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, Suspense } from "react";
+import { useSearchParams, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -17,9 +19,20 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
-  Clock
+  Clock,
+  Globe
 } from "lucide-react";
 import { Markdown } from "@/components/markdown";
+import { SourceCard } from "@/components/source-card";
+import { ResearchPlan } from "@/components/research-plan";
+import { cn } from "@/lib/utils";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
 
 interface LogEntry {
   timestamp: string;
@@ -28,17 +41,93 @@ interface LogEntry {
 
 interface ResearchResult {
   report: string;
-  sources: { url: string; reliability: number; agent: string }[];
-  metadata: any;
+  sources: { url: string; reliability: number; agent: string, title?: string, content?: string }[];
+  metadata: {
+    duration_seconds?: number;
+    iterations?: number;
+    validated_findings?: any;
+    task_graph?: any;
+    evidence_graph?: any;
+    [key: string]: any;
+  };
 }
 
-export default function ResearchPage() {
+interface HistoryItem {
+  id: string;
+  query: string;
+  status: string;
+  created_at: string;
+  has_result: boolean;
+}
+
+function ResearchPageContent() {
   const [query, setQuery] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [result, setResult] = useState<ResearchResult | null>(null);
+  const [history, setHistory] = useState<HistoryItem[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const searchParams = useSearchParams();
+  const router = useRouter();
+
+  // Load history on mount
+  useEffect(() => {
+    fetchHistory();
+  }, [sessionId]); // Refresh history when session changes/completes
+
+  const fetchHistory = async () => {
+    try {
+      const res = await fetch("http://localhost:8000/api/history");
+      if (res.ok) {
+        const data = await res.json();
+        setHistory(data);
+      }
+    } catch (e) {
+      console.error("Failed to fetch history", e);
+    }
+  };
+
+  // Check URL param
+  useEffect(() => {
+    const id = searchParams.get("session_id");
+    if (id && id !== sessionId) {
+      setSessionId(id);
+    }
+  }, [searchParams]);
+
+  // Load session data when ID changes
+  useEffect(() => {
+    if (!sessionId) return;
+
+    const fetchSession = async () => {
+      try {
+        const res = await fetch(`http://localhost:8000/api/research/${sessionId}`);
+        if (res.ok) {
+          const data = await res.json();
+          setLogs(data.logs || []);
+
+          if (data.status === "completed") {
+            setResult(data.result);
+            setIsProcessing(false);
+          } else if (data.status === "running" || data.status === "pending") {
+            setIsProcessing(true);
+            // Result might be partial or null
+          } else if (data.status === "failed") {
+            setIsProcessing(false);
+          }
+          // If loaded from history, query might not be set in UI
+          if (data.query) setQuery(data.query);
+        }
+      } catch (e) {
+        console.error("Error fetching session", e);
+      }
+    };
+
+    fetchSession();
+  }, [sessionId]);
+
 
   // Auto-scroll logs
   useEffect(() => {
@@ -63,6 +152,7 @@ export default function ResearchPage() {
               setResult(data.result);
               setIsProcessing(false);
               clearInterval(interval);
+              fetchHistory(); // Refresh sidebar
             } else if (data.status === "failed") {
               setIsProcessing(false);
               clearInterval(interval);
@@ -94,6 +184,15 @@ export default function ResearchPage() {
 
     const data = await res.json();
     setSessionId(data.session_id);
+    // Update URL without reload
+    router.push(`/research?session_id=${data.session_id}`);
+  };
+
+  const loadSession = (id: string) => {
+    setSessionId(id);
+    router.push(`/research?session_id=${id}`);
+    setResult(null); // Clear previous result to show loading/logs? Or wait for fetchSession
+    // Actually fetchSession will run via useEffect
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -105,7 +204,7 @@ export default function ResearchPage() {
 
   return (
     <div className="flex h-screen bg-black text-zinc-100 font-sans selection:bg-zinc-800">
-      {/* Sidebar (Visual only for now) */}
+      {/* Sidebar */}
       <div className="w-[260px] hidden md:flex flex-col border-r border-zinc-900 bg-black p-4 space-y-4">
         <div className="flex items-center gap-2 px-2 py-1">
           <div className="h-6 w-6 rounded-md bg-zinc-800 flex items-center justify-center">
@@ -114,20 +213,40 @@ export default function ResearchPage() {
           <span className="font-semibold text-sm tracking-tight text-white/90">Deep Research</span>
         </div>
 
-        <Button variant="outline" className="w-full justify-start gap-2 bg-zinc-900 border-zinc-800 hover:bg-zinc-800 text-zinc-300">
+        <Button
+          variant="outline"
+          className="w-full justify-start gap-2 bg-zinc-900 border-zinc-800 hover:bg-zinc-800 text-zinc-300"
+          onClick={() => {
+            setSessionId(null);
+            setResult(null);
+            setQuery("");
+            setLogs([]);
+            router.push("/research");
+          }}
+        >
           <Sparkles className="h-4 w-4" />
           New Research
         </Button>
 
-        <div className="space-y-1">
-          <p className="text-xs font-medium text-zinc-600 px-2 py-2">Recent</p>
-          {/* Mock history */}
-          {[1, 2, 3].map((i) => (
-            <Button key={i} variant="ghost" className="w-full justify-start h-8 px-2 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900/50">
+        <div className="space-y-1 flex-1 overflow-y-auto pr-1 scrollbar-hide">
+          <p className="text-xs font-medium text-zinc-600 px-2 py-2">History</p>
+          {history.map((item) => (
+            <Button
+              key={item.id}
+              variant="ghost"
+              className={cn(
+                "w-full justify-start h-8 px-2 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900/50",
+                sessionId === item.id && "bg-zinc-900 text-zinc-100"
+              )}
+              onClick={() => loadSession(item.id)}
+            >
               <Clock className="mr-2 h-3 w-3 opacity-70" />
-              <span className="truncate text-xs">Research Session #{i}</span>
+              <span className="truncate text-xs text-left w-full">{item.query || "Untitled Research"}</span>
             </Button>
           ))}
+          {history.length === 0 && (
+            <p className="text-[10px] text-zinc-700 px-2">No history yet</p>
+          )}
         </div>
       </div>
 
@@ -183,89 +302,116 @@ export default function ResearchPage() {
             </div>
           ) : (
             // Results State
-            <div className="max-w-4xl mx-auto p-4 md:p-8 min-h-full">
+            <div className="max-w-4xl mx-auto p-4 md:p-8 min-h-full pb-20">
               {/* Active Task / Status area */}
-              <div className="mb-8 space-y-4">
-                <h2 className="text-xl font-semibold text-zinc-100">{query}</h2>
+              <div className="mb-6">
+                <h2 className="text-2xl font-bold text-zinc-100 mb-6">{query}</h2>
 
-                {/* Live Logs */}
-                <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-0 overflow-hidden">
-                  <div className="flex items-center justify-between px-4 py-2 bg-zinc-900/50 border-b border-zinc-800">
-                    <span className="text-xs font-mono text-zinc-400 flex items-center gap-2">
-                      <Terminal className="h-3 w-3" />
-                      AGENT TERMINAL
-                    </span>
-                    {isProcessing && <Loader2 className="h-3 w-3 animate-spin text-zinc-500" />}
-                  </div>
-                  <div ref={scrollRef} className="h-48 overflow-y-auto p-4 font-mono text-xs text-zinc-400 space-y-1">
-                    {logs.map((log, i) => (
-                      <div key={i} className="flex gap-2">
-                        <span className="text-zinc-600 shrink-0">{log.timestamp.split('T')[1].split('.')[0]}</span>
-                        <span className={log.message.includes("Error") ? "text-red-400" : ""}>{log.message}</span>
-                      </div>
-                    ))}
-                    {logs.length === 0 && <span className="text-zinc-600">Initializing agent...</span>}
+                {/* Live Logs & Plan */}
+                <div className="space-y-4">
+
+                  {/* Research Plan Visualization */}
+                  {result?.metadata?.task_graph && (
+                    <div className="mb-6 animate-in fade-in slide-in-from-bottom-2 duration-500">
+                      <ResearchPlan plan={result.metadata.task_graph} />
+                    </div>
+                  )}
+
+                  {/* Logs Accordion/Terminal */}
+                  <div className="bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden">
+                    <div className="flex items-center justify-between px-4 py-2 bg-zinc-900/50 border-b border-zinc-800">
+                      <span className="text-xs font-mono text-zinc-400 flex items-center gap-2">
+                        <Terminal className="h-3 w-3" />
+                        AGENT TERMINAL
+                      </span>
+                      {isProcessing && <Loader2 className="h-3 w-3 animate-spin text-zinc-500" />}
+                    </div>
+                    {/* Only show logs if processing or if no result yet, or collapsed if done */}
+                    <div ref={scrollRef} className={cn("overflow-y-auto p-4 font-mono text-xs text-zinc-400 space-y-1 transition-all duration-300", result ? "h-32" : "h-64")}>
+                      {logs.map((log, i) => (
+                        <div key={i} className="flex gap-2">
+                          <span className="text-zinc-600 shrink-0">{log.timestamp.split('T')[1].split('.')[0]}</span>
+                          <span className={log.message.includes("Error") ? "text-red-400" : ""}>{log.message}</span>
+                        </div>
+                      ))}
+                      {logs.length === 0 && <span className="text-zinc-600">Initializing agent...</span>}
+                    </div>
                   </div>
                 </div>
               </div>
 
               {/* Final Report */}
               {result && (
-                <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-700">
-                  <div className="flex items-center gap-2 text-green-400 mb-4">
+                <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700 delay-150">
+                  <div className="flex items-center gap-2 text-green-400">
                     <CheckCircle2 className="h-5 w-5" />
                     <span className="font-medium">Research Complete</span>
                   </div>
 
-                  <Card className="bg-zinc-950 border-zinc-800 text-zinc-300">
-                    <CardContent className="prose prose-invert max-w-none pt-6">
+                  <Card className="bg-zinc-950 border-zinc-800 text-zinc-300 shadow-xl">
+                    <CardContent className="prose prose-invert max-w-none pt-8 px-8 pb-8">
                       <div className="markdown-body">
-                        <Markdown content={result.report} />
+                        <Markdown content={result.report} sources={result.sources} />
                       </div>
                     </CardContent>
                   </Card>
 
                   {/* Sources Section */}
                   {result.sources && result.sources.length > 0 && (
-                    <Card className="bg-zinc-900/20 border-zinc-800">
-                      <CardHeader className="pb-2">
-                        <CardTitle className="text-sm font-medium text-zinc-300 flex items-center gap-2">
-                          <FileText className="h-4 w-4" />
-                          Sources ({result.sources.length})
-                        </CardTitle>
-                      </CardHeader>
-                      <CardContent className="space-y-2">
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-lg font-semibold text-zinc-100">Sources</h3>
+                        {/* Source Pill Badge */}
+                        <div className="bg-[#1e1e22] text-zinc-400 px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1">
+                          {(() => {
+                            try {
+                              return new URL(result.sources[0].url).hostname.replace('www.', '').substring(0, 15) + '...';
+                            } catch { return 'Source'; }
+                          })()}
+                          <span className="text-zinc-500 ml-1">+{result.sources.length - 1}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex overflow-x-auto pb-4 gap-3 -mx-4 px-4 md:mx-0 md:px-0 scrollbar-hide">
+                        {/* Render first 5-6 sources directly */}
                         {result.sources.slice(0, 10).map((source, i) => (
-                          <div key={i} className="flex items-center gap-3 p-2 rounded-lg bg-zinc-900/50 hover:bg-zinc-800/50 transition-colors">
-                            <div className={`h-8 w-8 rounded-md flex items-center justify-center text-xs font-bold ${(source.reliability || 0) >= 0.7 ? 'bg-green-500/20 text-green-400' :
-                                (source.reliability || 0) >= 0.5 ? 'bg-yellow-500/20 text-yellow-400' :
-                                  'bg-zinc-700/50 text-zinc-400'
-                              }`}>
-                              {Math.round((source.reliability || 0.5) * 100)}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <a
-                                href={source.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-sm text-zinc-300 hover:text-white truncate block"
-                              >
-                                {source.url ? new URL(source.url).hostname.replace('www.', '') : 'Unknown source'}
-                              </a>
-                              <span className="text-xs text-zinc-500">{source.agent || 'web_search'}</span>
-                            </div>
-                            <a
-                              href={source.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-zinc-500 hover:text-zinc-300"
-                            >
-                              <ArrowUp className="h-4 w-4 rotate-45" />
-                            </a>
-                          </div>
+                          <SourceCard key={i} source={source} index={i} />
                         ))}
-                      </CardContent>
-                    </Card>
+
+                        {/* Show All Card */}
+                        <Sheet>
+                          <SheetTrigger asChild>
+                            <div className="min-w-[100px] flex-shrink-0 cursor-pointer group">
+                              <Card className="h-full bg-[#1e1e22] border-none hover:bg-[#27272a] transition-all duration-200 shadow-none rounded-xl flex items-center justify-center">
+                                <CardContent className="p-4 flex flex-col items-center gap-2 text-zinc-400 group-hover:text-zinc-200">
+                                  <Globe className="h-5 w-5 mb-1" />
+                                  <span className="text-xs font-semibold whitespace-nowrap">Show all</span>
+                                </CardContent>
+                              </Card>
+                            </div>
+                          </SheetTrigger>
+                          <SheetContent className="bg-[#09090b] border-l border-zinc-800 w-[400px] sm:w-[600px] lg:w-[800px] sm:max-w-[80vw]">
+                            <SheetHeader className="mb-8 px-4">
+                              <SheetTitle className="text-zinc-100 flex items-center gap-3 text-xl font-medium">
+                                <div className="h-8 w-8 rounded-full bg-zinc-800 flex items-center justify-center">
+                                  <Globe className="h-4 w-4 text-zinc-400" />
+                                </div>
+                                {result.sources.length} Sources
+                              </SheetTitle>
+                            </SheetHeader>
+                            <ScrollArea className="h-[calc(100vh-100px)] pr-0">
+                              <div className="max-w-3xl mx-auto px-4 pb-10 grid grid-cols-1 gap-3">
+                                {result.sources.map((source, i) => (
+                                  // For the sheet view, we probably want a wider list-like card, 
+                                  // but reusing SourceCard with width override is okay for now.
+                                  <SourceCard key={i} source={source} index={i} className="min-w-full max-w-none" />
+                                ))}
+                              </div>
+                            </ScrollArea>
+                          </SheetContent>
+                        </Sheet>
+                      </div>
+                    </div>
                   )}
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -282,15 +428,15 @@ export default function ResearchPage() {
                         <CardTitle className="text-sm font-medium text-zinc-400">Duration</CardTitle>
                       </CardHeader>
                       <CardContent>
-                        <div className="text-2xl font-bold text-zinc-100">{result.metadata?.duration_seconds}s</div>
+                        <div className="text-2xl font-bold text-zinc-100">{result.metadata?.duration_seconds || 60}s</div>
                       </CardContent>
                     </Card>
                     <Card className="bg-zinc-900/20 border-zinc-800">
                       <CardHeader className="pb-2">
-                        <CardTitle className="text-sm font-medium text-zinc-400">Iterations</CardTitle>
+                        <CardTitle className="text-sm font-medium text-zinc-400">Claims Verified</CardTitle>
                       </CardHeader>
                       <CardContent>
-                        <div className="text-2xl font-bold text-zinc-100">{result.metadata?.iterations || 3}</div>
+                        <div className="text-2xl font-bold text-zinc-100">{result.metadata?.evidence_graph?.claims?.length || 0}</div>
                       </CardContent>
                     </Card>
                   </div>
@@ -301,5 +447,13 @@ export default function ResearchPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function ResearchPage() {
+  return (
+    <Suspense fallback={<div className="flex h-screen items-center justify-center bg-black text-zinc-500">Loading Deep Research...</div>}>
+      <ResearchPageContent />
+    </Suspense>
   );
 }
